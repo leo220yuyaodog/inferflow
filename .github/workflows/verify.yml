@@ -1,5 +1,7 @@
 name: Verify and publish
 on:
+  schedule:
+    - cron: '17 1 * * 1'
   pull_request:
   workflow_dispatch:
   push:
@@ -19,6 +21,11 @@ jobs:
         with:
           go-version: stable
           cache: false
+      - name: Refresh public weights and rankings
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          python3 -m pip install beautifulsoup4==4.13.4
+          python3 scripts/sync_models.py
       - run: |
           test -z "$(gofmt -l *.go)"
           go vet ./...
@@ -32,6 +39,9 @@ jobs:
           google-chrome --headless --disable-gpu --dump-dom "file://$PWD/site/index.html#ssh" > /tmp/ssh.html
           grep -q 'id="PHosts"' /tmp/ssh.html
           grep -q 'id="LoadHost"' /tmp/ssh.html
+          google-chrome --headless --disable-gpu --dump-dom "file://$PWD/site/index.html#models" > /tmp/catalog.html
+          grep -q 'id="modelChip"' /tmp/catalog.html
+          grep -q 'https://huggingface.co/' /tmp/catalog.html
       - name: Cross compile standalone servers
         run: |
           mkdir dist
@@ -40,7 +50,7 @@ jobs:
             GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w" -o dist/inferflow-linux-$arch .
           done
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/InferFlow.exe .
-          (cd site && zip -q ../dist/static.zip index.html app.js core.js style.css)
+          (cd site && zip -q ../dist/static.zip index.html app.js core.js catalog.js style.css)
           cd dist && sha256sum * > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:

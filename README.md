@@ -9,6 +9,10 @@
 
 ## 先跑一个闭环
 
+打开[昇腾模型库](https://leo220yuyaodog.github.io/inferflow/#models)查看 950DT 候选，或从部署配置进入并按当前硬件筛选。选择会填入 Hugging Face 仓库和固定提交号。候选来自 [vLLM Ascend 支持矩阵](https://docs.vllm.ai/projects/ascend/en/main/user_guide/support_matrix/supported_models.html) 与已映射发布者的交集，仅包含可公开下载 safetensors 的仓库。默认隐藏实验性支持，剔除停维护、仅 API 和受限仓库。家族级支持不保证具体权重、量化方案或 PD 拓扑可直接使用。请核对各仓库许可。
+
+优先展示 [OpenRouter 周榜](https://openrouter.ai/rankings) 前十中发布者和型号均匹配的条目，不合并其他日期或变体的用量。其余按 Hugging Face 近 30 天下载量排序。下载次数不代表推理请求量。每周一北京时间 09:17 触发 Pages 刷新，也可手动运行 Actions。定时任务不写回仓库，离线包和执行端使用构建时快照。更新源码快照可安装 beautifulsoup4 后运行 `python scripts/sync_models.py`。
+
 **多台昇腾服务器**　从实验台右上角进入「多机 SSH」，分别填写 P、D 和代理压测机的内网 IP。请先阅读[控制机与节点接入指南](docs/ssh.md)。公开页面用于规划和导出，远程任务从内网控制机发起。950DT 专用镜像与多机 EP 组网需按现场环境确认。
 
 | 想做的事 | 入口 | 数据放在哪里 |

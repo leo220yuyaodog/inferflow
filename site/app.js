@@ -107,6 +107,43 @@ function preset(i) {
   editor()
   preview()
 }
+function chipOf(q) {
+  return /950DT/i.test(q.Chip)?'950DT':/950PR/i.test(q.Chip)?'950PR':/A3|910C/i.test(q.Chip)?'A3':/A2|910B/i.test(q.Chip)?'A2':/300I/i.test(q.Chip)?'300I Duo':''
+}
+function openModels(){
+  modal(`<h2>昇腾开放权重模型</h2>
+  <p class="sub">矩阵同步于 ${catalog.asOf}。优先按 <a target="_blank" href="https://openrouter.ai/rankings">OpenRouter 周榜</a> 前十精确型号排序（截至 ${catalog.through}），其余按 Hugging Face 近 30 天下载量排列。</p>
+  <div class="grid" oninput="modelRows()">
+  <label>搜索型号<input type="search" id="modelQuery" placeholder="GLM / Qwen"></label>
+  <label>硬件<select id="modelChip"><option value="">全部硬件</option>${['950DT','A2','A3','300I Duo'].map(c=>`<option ${c===chipOf(p)?'selected':''}>${c}</option>`).join('')}</select></label>
+  <label>排序<select id="modelSort"><option>综合热度</option><option>下载量</option><option>名称</option></select></label>
+  <label class="full"><input style="display:inline;width:auto" type="checkbox" id="experimental"> 包含实验性支持</label></div>
+  <div class="box">支持状态来自 <a target="_blank" href="https://docs.vllm.ai/projects/ascend/en/main/user_guide/support_matrix/supported_models.html">vLLM Ascend 官方矩阵</a>，可能仅覆盖模型家族。公开权重仍需核对授权、精度、转换要求、显存和镜像。选择后仅填入 HF 仓库与版本。</div>
+  <div id="matches"></div>`)
+  if(location.hash==='#models')$('modelChip').value='950DT'
+  modelRows()
+}
+function modelRows(){
+  const card=$('modelChip').value,key=$('modelQuery').value.toLowerCase().trim()
+  const list=catalog.items.filter(m=>m.repo.toLowerCase().includes(key)&&
+    Object.entries(m.hardware).some(([h,stable])=>(!card||card===h)&&(stable||$('experimental').checked)))
+  if($('modelSort').selectedIndex===1)list.sort((a,b)=>b.downloads-a.downloads)
+  if($('modelSort').selectedIndex===2)list.sort((a,b)=>a.repo.localeCompare(b.repo))
+  $('matches').innerHTML='<h3>'+list.length+' 个公开权重仓库</h3>'+list.map(m=>`<section>
+    <div class="row"><a target="_blank" href="https://huggingface.co/${esc(m.repo)}"><b>${esc(m.repo)}</b> ↗</a>
+    ${button('选用','chooseModel('+catalog.items.indexOf(m)+')','right small')}</div>
+    <p>${Object.entries(m.hardware).map(([h,ok])=>tag(h+(ok?'':' 实验性'),ok?'ok':'warn')).join(' ')} ${tag(m.license==='other'?'自定义许可':m.license)}</p>
+    <small>${m.rank?'周榜 #'+m.rank+' · '+esc(m.tokens)+' tokens　':''}30 天下载 ${m.downloads.toLocaleString('zh-CN')}<br>矩阵条目 ${esc(m.family)} · 版本 ${m.sha.slice(0,8)}</small></section>`).join('')
+}
+function chooseModel(i){
+  const m=catalog.items[i],card=chipOf(p)
+  if(['api','adapter','docker'].includes(p.Mode))return alert('请先选择 vLLM Ascend、多机 SSH 或本地演练。已有服务的模型 ID 由服务方定义。')
+  if(card&&!m.hardware[card]&&!confirm('当前机型缺少正式支持记录。仍要将权重填入方案吗？'))return
+  Object.assign(p,{Model:m.repo,Revision:m.sha,Source:'hf'})
+  $('modal').close()
+  changeStep(1)
+  toast('已锁定 HF 权重版本，请核对部署参数')
+}
 function openCluster() {
   if (p.Mode !== 'ssh') {
     p.Mode = 'ssh'
@@ -181,6 +218,7 @@ function editor() {
     panels[0] =
       grid(field('Project', '项目'), field('Name', '方案名称'), field('Mode', '执行环境', modes)) +
       clusterFields()
+  if(!api&&!adapter)panels[1]=button('从昇腾模型库选用','openModels()')+'<p></p>'+panels[1]
   $('fields').innerHTML = panels[step]
   $('foot').innerHTML =
     (step ? button('上一步', 'changeStep(' + (step - 1) + ')') : '') +
@@ -199,6 +237,7 @@ $('fields').oninput = (e) => {
           ? Number(el.value)
           : el.value
   if (k === 'Devices') p.Devices = p.Devices.replace(/，/g, ',').replace(/\s/g, '')
+  if(k==='Model'&&catalog.items.some(m=>m.sha===p.Revision&&m.repo!==p.Model))p.Revision=$('Revision').value='main'
   if (k === 'Mode') {
     if (p.Mode === 'ssh') {
       p.Mode = 'ascend'
@@ -287,6 +326,9 @@ function preview() {
     button('编辑调优假设', 'changeStep(3)') +
     '</div>'
   controls(error)
+  const model=catalog.items.find(m=>m.repo===p.Model)
+  if(model&&['ascend','ssh'].includes(p.Mode)&&!model.hardware[chipOf(p)])
+    $('execute').insertAdjacentHTML('afterbegin','<div class="box warn">当前硬件在该模型矩阵中缺少正式支持记录，请先核实。</div>')
 }
 function controls(error = '') {
   let j = S.Jobs[0],
@@ -786,6 +828,8 @@ if (!online) {
   }
 }
 tab(0)
+if(location.hash==='#models') openModels()
+window.addEventListener('hashchange',()=>{if(location.hash==='#models'&&!$('modal').open)openModels()})
 if(!online&&location.hash==='#ssh')openCluster()
 window.addEventListener('hashchange',()=>{if(location.hash==='#ssh'){tab(0);openCluster()}})
 if (online) {

@@ -325,7 +325,7 @@ func main() {
 			cloud(w, r)
 			return
 		}
-		mime, ok := map[string]string{"/": "text/html", "/app.js": "text/javascript", "/core.js": "text/javascript", "/style.css": "text/css"}[r.URL.Path]
+		mime, ok := map[string]string{"/": "text/html", "/app.js": "text/javascript", "/catalog.js": "text/javascript", "/core.js": "text/javascript", "/style.css": "text/css"}[r.URL.Path]
 		if !ok {
 			http.NotFound(w, r)
 			return
