@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="static">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>InferFlow · 昇腾推理工作台</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header><div class="bar">
+<div class="brand"><svg viewBox="0 0 36 36" width="33" height="33" aria-hidden="true"><path fill="#e84b30" d="M2 28 16 3h8L10 28zm12 0L26 7l4 7-8 14zM25 28l7-11 4 7-3 4z"/></svg>InferFlow</div>
+<nav id="tabs"></nav>
+<div id="status"></div>
+</div></header>
+<main>
+<div id="context" class="row"></div>
+<div id="work">
+<div class="heading row">
+<div><h1>推理实验台</h1><div id="sub"></div></div>
+<div class="row right"><button onclick="pick()">导入</button><button onclick="savePlan()">保存方案</button><button id="primary" class="primary" onclick="primaryAction()"></button></div>
+</div>
+<div class="split"><div>
+<section id="editor"><div id="steps" class="row"></div><div id="fields"></div><div class="row footer" id="foot"></div></section>
+<div id="inspect"></div>
+</div>
+<aside><div id="summary"></div><section id="execute"></section><section id="changes"></section></aside></div>
+</div>
+<div id="other" hidden></div>
+</main>
+<input type="file" accept=".json" hidden id="file">
+<div id="toast" role="status" hidden></div>
+<dialog id="modal"><form method="dialog"><button style="float:right">关闭</button></form><div id="content"></div></dialog>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body></html>
