@@ -56,7 +56,7 @@ function field(k, l, opts, wide = false, hint = '') {
             `<option value="${esc(key)}" ${String(v) === key ? 'selected' : ''}>${esc(t)}</option>`,
         )
         .join('')}</select>`
-    : ['Prompt', 'Hypothesis', 'Decision'].includes(k)
+    : ['Prompt', 'Hypothesis', 'Decision', 'PHosts', 'DHosts'].includes(k)
       ? `<textarea ${attr} rows="3">${esc(v)}</textarea>`
       : `<input ${attr} type="${numeric ? 'number' : 'text'}" step="any" value="${esc(v)}" placeholder="${esc(hint)}">`
   return `<label class="${wide ? 'full' : ''}">${l}${html}</label>`
@@ -107,8 +107,36 @@ function preset(i) {
   editor()
   preview()
 }
+function openCluster() {
+  if (p.Mode !== 'ssh') {
+    p.Mode = 'ssh'
+    p.Transfer = 'mooncake'
+    p.Chip = 'Ascend 950DT'
+    if (p.Image === initial.Image || p.Image.startsWith('lmsysorg/')) p.Image = info.Ascend || ''
+  }
+  changeStep(0)
+  $('PHosts').focus()
+}
+function inferRatio() {
+  p.P = splitIPs(p.PHosts).length
+  p.D = splitIPs(p.DHosts).length
+  editor()
+  preview()
+}
+function clusterFields() {
+  return `<h3>多机 SSH · 节点分配</h3>
+  <p class="sub">每台机器一个实例。按角色粘贴内网 IPv4，每行一个。混部只填一个 D 地址。</p>
+  <div class="grid two">${field('PHosts', 'Prefill 节点 IP')}${field('DHosts', 'Decode / 混部节点 IP')}${field('LoadHost', '代理与压测机 IP · 可以复用 P 或 D', null, true, '例如 10.0.0.13')}</div>
+  <div class="row spaced">${button('按地址设置 P/D 配比', 'inferRatio()')}${online ? button('测试 SSH', "run('connect')") + button('环境联检', "run('check')") : ' '}</div>
+  ${field('Image', '已验证的昇腾镜像 · 须与节点配置一致', null, true, '仓库/镜像:版本')}
+  <div class="box">${online ? '控制机白名单　' + esc(info.SSH?.join('、') || '未设置 FLOW_SSH_NODES') : '公开站只做规划。先导出 JSON，再到可访问节点的控制机导入，执行 SSH 联检、部署和压测。'}
+  <p>密钥、用户名、端口、跳板机在控制机的 SSH 配置中管理。请使用现场验证过的镜像，单独核对数据网卡和组网参数。</p>
+  <a target="_blank" href="${repo}/blob/main/docs/ssh.md">首次接入指南 ↗</a>
+  ${online ? '' : '　<a target="_blank" rel="noreferrer" href="http://127.0.0.1:8787/#ssh">打开私有执行端 ↗</a>'}</div>
+  ${grid(field('Chip', '机型'), field('Slots', '每机可用逻辑设备'), field('Hourly', '集群总价 · 元 / 时'), field('Devices', '每台机器的本地设备 ID · 按 TP 从头分配', null, true), field('Region', '区域'), field('Runtime', '驱动 / CANN'))}`
+}
 function editor() {
-  const asc = p.Mode === 'ascend',
+  const asc = p.Mode === 'ascend' || p.Mode === 'ssh',
     api = p.Mode === 'api',
     adapter = p.Mode === 'adapter'
   $('steps').innerHTML = steps
@@ -149,6 +177,10 @@ function editor() {
     ) +
       '<div class="box">建议每次只改变一个变量。实验结束后，在记录里补充现象、结论与下一步。保存后可从知识库复用这套配置。</div>',
   ]
+  if (p.Mode === 'ssh')
+    panels[0] =
+      grid(field('Project', '项目'), field('Name', '方案名称'), field('Mode', '执行环境', modes)) +
+      clusterFields()
   $('fields').innerHTML = panels[step]
   $('foot').innerHTML =
     (step ? button('上一步', 'changeStep(' + (step - 1) + ')') : '') +
@@ -168,6 +200,11 @@ $('fields').oninput = (e) => {
           : el.value
   if (k === 'Devices') p.Devices = p.Devices.replace(/，/g, ',').replace(/\s/g, '')
   if (k === 'Mode') {
+    if (p.Mode === 'ssh') {
+      p.Mode = 'ascend'
+      openCluster()
+      return
+    }
     if (p.Mode === 'docker') {
       p.Image = info.Image || 'lmsysorg/sglang:latest'
       p.Transfer = 'mooncake_tcp'
@@ -237,9 +274,12 @@ function preview() {
    .map(([a, b]) => `<div><small>${a}</small><b>${b}</b></div>`)
    .join('')}</div>
  ${p.PQ && p.DQ && p.P && p.Mode !== 'api' ? '<p>理论上限 ' + Math.min(p.PQ * p.P, p.DQ * p.D).toFixed(2) + ' req/s</p>' : ''}</section>`
-  $('inspect').innerHTML = map?.workers.length
-    ? `<section><h2>设备分配预览</h2><div class="scroll"><table><tr><th>实例</th><th>逻辑设备 ID</th><th>服务端口</th></tr>${map.workers.map((w) => `<tr><td>${w.role}</td><td>${w.ids.join(', ')}</td><td>${w.port}</td></tr>`).join('')}</table></div><p class="sub">${p.Mode === 'ascend' ? '仅分配已列出的设备。请核对实际可用数量与空闲情况。' : '按 TP 估算，实际映射以执行环境为准。'}</p></section>`
-    : ''
+  $('inspect').innerHTML =
+    p.Mode === 'ssh' && map
+      ? `<section><h2>远程任务清单</h2><div class="scroll"><table><tr><th>角色</th><th>节点</th><th>设备 ID</th><th>端口</th></tr>${map.workers.map((w) => `<tr><td>${w.role}</td><td>${esc(w.ip)}</td><td>${w.ids.join(', ')}</td><td>${w.port}</td></tr>`).join('')}<tr><td>路由 / 压测</td><td>${esc(p.LoadHost)}</td><td>—</td><td>18980</td></tr></table></div><p>SSH 联检 → 各机准备权重 → 并行拉起模型 → 代理探测 → 远程压测 → 指标回传</p></section>`
+      : map?.workers.length
+        ? `<section><h2>设备分配预览</h2><div class="scroll"><table><tr><th>实例</th><th>逻辑设备 ID</th><th>服务端口</th></tr>${map.workers.map((w) => `<tr><td>${w.role}</td><td>${w.ids.join(', ')}</td><td>${w.port}</td></tr>`).join('')}</table></div><p class="sub">${p.Mode === 'ascend' ? '仅分配已列出的设备。请核对实际可用数量与空闲情况。' : '按 TP 估算，实际映射以执行环境为准。'}</p></section>`
+        : ''
   $('changes').innerHTML =
     '<h2>对照实验</h2>' +
     changed(p) +
@@ -321,6 +361,7 @@ async function refresh() {
       if (info.Ascend) p.Image = info.Ascend
       else p.Mode = 'demo'
       tab(0)
+      if(location.hash==='#ssh')openCluster()
     } else if (changed) {
       if (view === 0) preview()
       else if (
@@ -356,11 +397,29 @@ async function post(Action, extra = {}) {
 }
 async function run(a) {
   try {
-    if (!['stop', 'cancel'].includes(a)) validate(p)
+    if (a === 'connect') nodeMap(p)
+    else if (!['stop', 'cancel'].includes(a)) validate(p)
   } catch (e) {
     return toast(e.message)
   }
   if (a === 'stop' && !confirm('停止本执行端登记的服务？')) return
+  if (
+    p.Mode === 'ssh' &&
+    ['all', 'prepare', 'deploy', 'bench'].includes(a) &&
+    !confirm(
+      actions[a] +
+        ' · ' +
+        mode(p) +
+        '\n工作节点 ' +
+        nodeMap(p).join('、') +
+        '\n压测机 ' +
+        p.LoadHost +
+        '\n模型 ' +
+        p.Model +
+        '\n请确认设备分配和负载。',
+    )
+  )
+    return
   if (await post(a)) {
     current = ''
     toast('已提交 · ' + (actions[a] || '取消'))
@@ -426,14 +485,12 @@ async function queryCloud() {
 function chooseCloud(o) {
   const a = o.Servers || o.servers
   if (!Array.isArray(a) || !a.length) throw Error('未找到 ECS 列表，请导入 ListServersDetails JSON')
-  cloudRows = a
-    .slice(0, 100)
-    .map((x) => ({
-      name: String(x.name || x.Name || ''),
-      flavor: x.flavor?.id || x.Flavor?.ID,
-      status: x.Status || x.status,
-      region: String(o.Region || p.Region),
-    }))
+  cloudRows = a.slice(0, 100).map((x) => ({
+    name: String(x.name || x.Name || ''),
+    flavor: x.flavor?.id || x.Flavor?.ID,
+    status: x.Status || x.status,
+    region: String(o.Region || p.Region),
+  }))
   modal(
     '<h2>选择资源标签</h2><p>最多显示 100 台。不会切换部署主机。</p>' +
       cloudRows
@@ -729,6 +786,8 @@ if (!online) {
   }
 }
 tab(0)
+if(!online&&location.hash==='#ssh')openCluster()
+window.addEventListener('hashchange',()=>{if(location.hash==='#ssh'){tab(0);openCluster()}})
 if (online) {
   refresh()
   setInterval(refresh, 3000)

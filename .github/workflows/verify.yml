@@ -29,6 +29,9 @@ jobs:
         run: |
           google-chrome --headless --disable-gpu --dump-dom "file://$PWD/site/index.html" > /tmp/app.html
           grep -q 'data-ready="yes"' /tmp/app.html
+          google-chrome --headless --disable-gpu --dump-dom "file://$PWD/site/index.html#ssh" > /tmp/ssh.html
+          grep -q 'id="PHosts"' /tmp/ssh.html
+          grep -q 'id="LoadHost"' /tmp/ssh.html
       - name: Cross compile standalone servers
         run: |
           mkdir dist

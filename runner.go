@@ -60,6 +60,9 @@ func adapter(ctx context.Context, j *Job, action string) error {
 }
 func run(ctx context.Context, j *Job) error {
 	p, a := j.Plan, j.Action
+	if p.Mode == "ssh" {
+		return cluster(ctx, j, callSSH)
+	}
 	if p.Mode == "ascend" && a != "stop" && a != "bench" {
 		if e := preflight(ctx, j); e != nil || a == "check" {
 			return e

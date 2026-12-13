@@ -251,7 +251,9 @@ func bench(ctx context.Context, j *Job, url string) error {
 		r.TTFT = percentile(first, .95)
 		mu.Lock()
 		j.Results = append(j.Results, r)
-		save()
+		if !nodeMode {
+			save()
+		}
 		mu.Unlock()
 		j.note(fmt.Sprintf("成功 %d · 失败 %d · %.2f req/s %s", r.OK, r.Failed, r.RPS, r.Error))
 	}

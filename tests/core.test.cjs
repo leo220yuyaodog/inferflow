@@ -16,6 +16,28 @@ test('follow-up isolates a variable and blocks missing measurements', () => {
   assert.equal(recommend(j).patch.Count, 1)
 })
 const { initial, shape, validate, balance, jobFrom, verdict, best, diff } = require('../site/core.js')
+test('multi-host placement restarts local device allocation on each IP', () => {
+  const q = {
+    ...initial,
+    Mode: 'ssh',
+    P: 2,
+    D: 1,
+    PT: 2,
+    DT: 4,
+    Slots: 4,
+    Devices: '0,1,2,3',
+    PHosts: '10.1.1.1\n10.1.1.2',
+    DHosts: '10.1.1.3',
+    LoadHost: '10.1.1.3',
+  }
+  assert.deepEqual(
+    shape(validate(q)).workers.map((w) => w.ids.join()),
+    ['0,1', '0,1', '0,1,2,3'],
+  )
+  assert.throws(() => validate({ ...q, DHosts: '10.1.1.1' }))
+  assert.throws(() => validate({ ...q, LoadHost: '1.1.1.1' }))
+  assert.throws(() => validate({ ...q, DHosts: '10.1.1.1;cmd' }))
+})
 test('distinct device groups and asymmetric TP', () => {
   const p = { ...initial, P: 2, D: 1, PT: 2, DT: 4 }
   assert.deepEqual(

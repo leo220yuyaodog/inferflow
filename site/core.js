@@ -1,5 +1,6 @@
 'use strict'
 const modes = {
+  ssh: '多机 SSH · 昇腾',
   ascend: 'vLLM Ascend',
   adapter: '集群适配器',
   api: '已有 API',
@@ -7,6 +8,7 @@ const modes = {
   docker: 'SGLang · NVIDIA',
 }
 const actions = {
+  connect: 'SSH 连接测试',
   check: '环境巡检',
   prepare: '准备资源',
   deploy: '部署',
@@ -17,6 +19,9 @@ const actions = {
   sample: '示例',
 }
 const initial = {
+  PHosts: '',
+  DHosts: '',
+  LoadHost: '',
   Project: '昇腾推理验证',
   Name: '单机基线',
   Mode: 'ascend',
@@ -74,6 +79,32 @@ function planFrom(x) {
   }
   return p
 }
+function splitIPs(s) {
+  return s.split(/[,，\s]+/).filter(Boolean)
+}
+function nodeMap(p) {
+  const ps = splitIPs(p.PHosts),
+    ds = splitIPs(p.DHosts)
+  if (ps.length !== p.P || ds.length !== p.D)
+    throw Error('需要 ' + p.P + ' 个 P 地址和 ' + p.D + ' 个 D 地址。请补齐节点或调整部署配比。')
+  const ips = ps.concat(ds)
+  for (const ip of [...ips, p.LoadHost]) {
+    const octets = ip.split('.')
+    if (
+      octets.length !== 4 ||
+      !octets.every((v) => /^(0|[1-9]\d{0,2})$/.test(v) && +v <= 255) ||
+      !(
+        octets[0] === '10' ||
+        (octets[0] === '172' && +octets[1] >= 16 && +octets[1] <= 31) ||
+        (octets[0] === '192' && octets[1] === '168')
+      )
+    )
+      throw Error('请填写完整的内网 IPv4 地址，包括压测机。登录账户和密钥只在控制机配置。')
+  }
+  if (new Set(ips).size !== ips.length) throw Error('同一地址不能重复分配 P/D 实例')
+  if (!p.P && ds[0] !== p.LoadHost) throw Error('混部时压测地址必须等于混部节点')
+  return ips
+}
 function shape(p) {
   let ids = p.Devices.split(',').map((s) => s.trim())
   const need = p.P * p.PT + p.D * p.DT,
@@ -87,11 +118,22 @@ function shape(p) {
     (!p.P && p.D !== 1)
   )
     throw Error('检查实例数和 TP，混部只允许一个实例')
-  if (p.Mode === 'ascend') {
+  const remote = p.Mode === 'ssh'
+  const ips = remote ? nodeMap(p) : []
+  if (p.Mode === 'ascend' || remote) {
     if (!ids.every((s) => /^(0|[1-9]\d*)$/.test(s) && +s <= 4095) || new Set(ids).size !== ids.length)
       throw Error('设备 ID 应为不重复的非负整数')
-    if (ids.length < need || ids.length > p.Slots || p.Slots > 256)
-      throw Error('需 ' + need + ' 个设备，已指定 ' + ids.length + ' 个，配额 ' + p.Slots)
+    const required = remote ? Math.max(p.P ? p.PT : 0, p.DT) : need
+    if (ids.length < required || ids.length > p.Slots || p.Slots > 256)
+      throw Error(
+        (remote ? '每台最多' : '') +
+          '需 ' +
+          required +
+          ' 个设备，已指定 ' +
+          ids.length +
+          ' 个，配额 ' +
+          p.Slots,
+      )
     if (p.Batch < p.Seqs || p.Seqs < 1 || p.Batch > 1048576 || p.Seqs > 65536)
       throw Error('批次 token 预算需不小于最大序列数')
     if (p.Transfer !== 'mooncake') throw Error('昇腾 PD 使用 Mooncake')
@@ -100,7 +142,9 @@ function shape(p) {
   for (let i = 0; i < p.P + p.D; i++) {
     const pre = i < p.P,
       tp = pre ? p.PT : p.DT
+    if (remote) offset = 0
     workers.push({
+      ip: ips[i],
       role: p.P ? (pre ? 'P' + (i + 1) : 'D' + (i - p.P + 1)) : '混部',
       ids: ids.slice(offset, offset + tp),
       port: p.P ? 19000 + i : 18980,
@@ -133,11 +177,12 @@ function validate(p) {
   }
   if ([p.First, p.Step, p.Hourly, p.PQ, p.DQ].some((v) => v < 0)) throw Error('成本、容量和延迟目标不能为负')
   if (
-    ['ascend', 'docker'].includes(p.Mode) &&
+    ['ascend', 'docker', 'ssh'].includes(p.Mode) &&
     (!/^[\w][\w.-]*\/[\w][\w.-]*$/.test(p.Model) || !p.Image || !/^\w[\w.-]*$/.test(p.Revision))
   )
     throw Error('镜像、组织/模型和权重版本不能为空，版本需为提交号或简单标签')
-  if (p.Mode === 'ascend' && p.Tokens >= p.Length) throw Error('请为输入留出上下文空间')
+  if (['ascend', 'ssh'].includes(p.Mode) && p.Tokens >= p.Length) throw Error('请为输入留出上下文空间')
+  if (p.Mode === 'ssh' && (p.PT > 8 || p.DT > 8)) throw Error('内置执行器每实例 TP 上限为 8')
   return p
 }
 function balance(p, d, l, a, b, g) {

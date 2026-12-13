@@ -66,6 +66,10 @@ func preflight(ctx context.Context, j *Job) error {
 	if e != nil {
 		return e
 	}
+	return checkWorkers(ctx, j, workers, true)
+}
+func checkWorkers(ctx context.Context, j *Job, workers []worker, router bool) error {
+	p := j.Plan
 	ctx, c := context.WithTimeout(ctx, 45*time.Second)
 	defer c()
 	out, e := exec.CommandContext(ctx, "npu-smi", "info").Output()
@@ -107,6 +111,9 @@ func preflight(ctx context.Context, j *Job) error {
 		}
 		if !found {
 			return fmt.Errorf("HCCL 地址与本机网卡不符")
+		}
+		if !router {
+			return nil
 		}
 		path := env("FLOW_PROXY")
 		if f, e := os.Stat(path); e != nil || !filepath.IsAbs(path) || !f.Mode().IsRegular() {
@@ -175,12 +182,22 @@ func deployAscend(ctx context.Context, j *Job, path string) error {
 	if p.P == 0 {
 		return nil
 	}
+	return launchRouter(ctx, j, ws, nil, "inferflow-router", "local8787")
+}
+func launchRouter(ctx context.Context, j *Job, ws []worker, ips []string, name, owner string) error {
+	p := j.Plan
 	args := []string{"run", "-d", "--name", "inferflow-router", "--label", "inferflow.owner=local8787", "--network", "host", "-v", env("FLOW_PROXY") + ":/router.py:ro", "--entrypoint", "python", p.Image, "/router.py", "--host", "127.0.0.1", "--port", "18980"}
+	args[3] = name
+	args[5] = "inferflow.owner=" + owner
 	for _, role := range []string{"prefiller", "decoder"} {
 		var hosts, ports []string
-		for _, w := range ws {
+		for i, w := range ws {
 			if strings.HasPrefix(role, w.Role) {
-				hosts = append(hosts, "127.0.0.1")
+				ip := "127.0.0.1"
+				if ips != nil {
+					ip = ips[i]
+				}
+				hosts = append(hosts, ip)
 				ports = append(ports, num(w.Port))
 			}
 		}
@@ -189,6 +206,7 @@ func deployAscend(ctx context.Context, j *Job, path string) error {
 		args = append(args, "--"+role+"-ports")
 		args = append(args, ports...)
 	}
+	var e error
 	if _, e = docker(ctx, args...); e != nil {
 		return e
 	}
@@ -211,7 +229,7 @@ func deployAscend(ctx context.Context, j *Job, path string) error {
 		}
 		e = s.err
 	}
-	tail, _ := docker(ctx, "logs", "--tail", "10", "inferflow-router")
+	tail, _ := docker(ctx, "logs", "--tail", "10", name)
 	return fmt.Errorf("路由探测失败 %w %s", e, tail)
 }
 

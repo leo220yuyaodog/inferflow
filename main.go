@@ -20,6 +20,7 @@ import (
 var site embed.FS
 
 type Plan struct {
+	PHosts, DHosts, LoadHost                                               string
 	Name, Mode, Image, Model, Revision, Transfer, Prompt                   string
 	P, D, PT, DT, Memory, Length, Count, Tokens, Repeat, Rate              int
 	Levels                                                                 []int
@@ -39,9 +40,10 @@ type Job struct {
 	Conclusion, Next, Verdict            string
 }
 type State struct {
-	Plans   []Plan
-	Jobs    []*Job
-	Service *Plan
+	Deployment string
+	Plans      []Plan
+	Jobs       []*Job
+	Service    *Plan
 }
 
 var state State
@@ -78,7 +80,9 @@ func (j *Job) note(s string) {
 	if len(j.Logs) > 100 {
 		j.Logs = j.Logs[1:]
 	}
-	save()
+	if !nodeMode {
+		save()
+	}
 }
 func (p Plan) valid() bool {
 	if strings.TrimSpace(p.Name) == "" || len(p.Name) > 150 || len(p.Prompt) > 8192 || p.Prompt == "" || len(p.Levels) < 1 || len(p.Levels) > 12 {
@@ -95,7 +99,14 @@ func (p Plan) valid() bool {
 	if p.Warmup < 0 || p.Warmup > 100 || p.First < 0 || p.Step < 0 || p.Hourly < 0 {
 		return false
 	}
-	if p.Mode != "docker" && p.Mode != "demo" && p.Mode != "api" && p.Mode != "adapter" && p.Mode != "ascend" {
+	if p.Mode == "ssh" {
+		if _, e := targets(p); e != nil {
+			return false
+		}
+		if p.Transfer != "mooncake" || (p.Source != "hf" && p.Source != "modelscope") || p.Seqs < 1 || p.Seqs > 65536 || p.Batch < p.Seqs || p.Batch > 1048576 || p.Tokens >= p.Length {
+			return false
+		}
+	} else if p.Mode != "docker" && p.Mode != "demo" && p.Mode != "api" && p.Mode != "adapter" && p.Mode != "ascend" {
 		return false
 	}
 	if p.Mode == "ascend" {
@@ -119,7 +130,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 	defer mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == "GET" {
-		json.NewEncoder(w).Encode(map[string]any{"State": state, "Busy": cancel != nil, "Image": env("FLOW_IMAGE"), "Ascend": env("FLOW_ASCEND_IMAGE"), "Adapter": env("FLOW_ADAPTER") != "", "API": env("FLOW_API") != "", "Cloud": env("FLOW_REGION") != ""})
+		json.NewEncoder(w).Encode(map[string]any{"State": state, "Busy": cancel != nil, "Image": env("FLOW_IMAGE"), "Ascend": env("FLOW_ASCEND_IMAGE"), "Adapter": env("FLOW_ADAPTER") != "", "API": env("FLOW_API") != "", "Cloud": env("FLOW_REGION") != "", "SSH": allowedNodes()})
 		return
 	}
 	var req struct {
@@ -159,9 +170,16 @@ func api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if a != "stop" && !p.valid() {
+	connect := a == "connect" && p.Mode == "ssh"
+	if a != "stop" && !connect && !p.valid() {
 		fail("检查方案参数、模型仓库、提示词与并发数（不能超过请求数）")
 		return
+	}
+	if p.Mode == "ssh" && a != "save" && a != "delete" {
+		if _, e := approved(p); e != nil {
+			fail(e.Error())
+			return
+		}
 	}
 	if a == "save" || a == "delete" {
 		for i, q := range state.Plans {
@@ -180,7 +198,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail("执行器忙，请等待或取消当前任务")
 		return
 	}
-	if a != "stop" && a != "prepare" && a != "deploy" && a != "bench" && a != "all" && a != "check" {
+	if !connect && a != "stop" && a != "prepare" && a != "deploy" && a != "bench" && a != "all" && a != "check" {
 		fail("未知操作")
 		return
 	}
@@ -192,7 +210,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail("没有托管服务")
 		return
 	}
-	if a == "check" && p.Mode != "ascend" {
+	if a == "check" && p.Mode != "ascend" && p.Mode != "ssh" {
 		fail("环境巡检仅用于昇腾执行端")
 		return
 	}
@@ -240,12 +258,19 @@ func api(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 func matches(a, b Plan) bool {
-	if a.Mode == "ascend" && (a.Source != b.Source || a.Devices != b.Devices || a.Cache != b.Cache || a.Seqs != b.Seqs || a.Batch != b.Batch || a.Node != b.Node) {
+	if a.Mode == "ssh" && (a.PHosts != b.PHosts || a.DHosts != b.DHosts || a.LoadHost != b.LoadHost) {
+		return false
+	}
+	if (a.Mode == "ascend" || a.Mode == "ssh") && (a.Source != b.Source || a.Devices != b.Devices || a.Cache != b.Cache || a.Seqs != b.Seqs || a.Batch != b.Batch || a.Node != b.Node) {
 		return false
 	}
 	return a.Profile == b.Profile && a.Mode == b.Mode && a.Image == b.Image && a.Model == b.Model && a.Revision == b.Revision && a.P == b.P && a.D == b.D && a.PT == b.PT && a.DT == b.DT && a.Memory == b.Memory && a.Length == b.Length && a.Transfer == b.Transfer
 }
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "node" {
+		nodeMain()
+		return
+	}
 	bind := env("FLOW_BIND")
 	if bind == "" {
 		bind = "127.0.0.1:8787"
