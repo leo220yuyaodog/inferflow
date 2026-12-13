@@ -1,0 +1,15 @@
+/state.*
+/inferflow
+/*.exe
+/github.hosts
+/.env*
+/dist/
+/private/
+/node_modules/
+*.log
+*.pem
+*.key
+*.local.*
+*.json
+!.github/**/*.json
+
