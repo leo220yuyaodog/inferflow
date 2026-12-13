@@ -1,6 +1,7 @@
 /state.*
 /inferflow
 /*.exe
+*~
 /github.hosts
 /.env*
 /dist/

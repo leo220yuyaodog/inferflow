@@ -106,6 +106,9 @@ func run(ctx context.Context, j *Job) error {
 			if _, e := docker(ctx, "pull", p.Image); e != nil {
 				return e
 			}
+			if id, e := docker(ctx, "image", "inspect", "--format", "{{.Id}}", p.Image); e == nil {
+				j.note("镜像 ID " + id)
+			}
 			j.note("同步权重 " + p.Model + " @ " + p.Revision)
 			src := "from huggingface_hub import snapshot_download"
 			if p.Mode == "ascend" {

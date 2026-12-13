@@ -63,10 +63,18 @@ func save() {
 	}
 }
 func stamp() string { return time.Now().Format("2006-01-02 15:04:05") }
+func redact(s string) string {
+	for _, k := range []string{"FLOW_KEY", "FLOW_TOKEN", "HF_TOKEN"} {
+		if v := env(k); v != "" {
+			s = strings.ReplaceAll(s, v, "[redacted]")
+		}
+	}
+	return s
+}
 func (j *Job) note(s string) {
 	mu.Lock()
 	defer mu.Unlock()
-	j.Logs = append(j.Logs, time.Now().Format("15:04:05")+"  "+s)
+	j.Logs = append(j.Logs, time.Now().Format("15:04:05")+"  "+redact(s))
 	if len(j.Logs) > 100 {
 		j.Logs = j.Logs[1:]
 	}
@@ -220,7 +228,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		j.Status = "完成"
 		if e != nil {
 			j.Status = "失败"
-			j.Logs = append(j.Logs, e.Error())
+			j.Logs = append(j.Logs, redact(e.Error()))
 		}
 		if ctx.Err() != nil {
 			j.Status = "已取消"

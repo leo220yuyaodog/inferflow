@@ -14,11 +14,15 @@ import (
 )
 
 type Result struct {
+	MeanInput, MeanOutput, InputTPS, Step95             float64
+	CachedPct                                           *float64
 	Concurrency, OK, Failed                             int
 	RPS, P50, P95, P99, TTFT, First, Step, TPS, Seconds float64
 	Error                                               string
 }
 type sample struct {
+	input      int
+	cached     *int
 	lat, first float64
 	tokens     int
 	err        error
@@ -85,7 +89,11 @@ func request(ctx context.Context, client *http.Client, url string, b []byte, p P
 				}
 			}
 			Usage struct {
-				N int `json:"completion_tokens"`
+				N       int `json:"completion_tokens"`
+				Input   int `json:"prompt_tokens"`
+				Details struct {
+					Cached *int `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
 			}
 		}
 		if json.Unmarshal([]byte(x), &v) != nil {
@@ -93,6 +101,10 @@ func request(ctx context.Context, client *http.Client, url string, b []byte, p P
 		}
 		if v.Usage.N > 0 {
 			s.tokens = v.Usage.N
+		}
+		if v.Usage.Input > 0 {
+			s.input = v.Usage.Input
+			s.cached = v.Usage.Details.Cached
 		}
 		if !hasContent && len(v.Choices) > 0 && (v.Choices[0].Delta.Content != "" || v.Choices[0].Delta.Reason != "") {
 			hasContent = true
@@ -179,6 +191,8 @@ func bench(ctx context.Context, j *Job, url string) error {
 		}()
 		var lat, steps, first []float64
 		tokens := 0
+		input, cached := 0, 0
+		hasInput, hasCache := true, true
 		usage := true
 		for i := 0; i < p.Count; i++ {
 			select {
@@ -198,6 +212,13 @@ func bench(ctx context.Context, j *Job, url string) error {
 					}
 					r.OK++
 					tokens += s.tokens
+					input += s.input
+					hasInput = hasInput && s.input > 0
+					if s.cached != nil && *s.cached >= 0 && *s.cached <= s.input {
+						cached += *s.cached
+					} else {
+						hasCache = false
+					}
 					usage = usage && s.tokens > 0
 					lat = append(lat, s.lat)
 					first = append(first, s.first)
@@ -207,12 +228,22 @@ func bench(ctx context.Context, j *Job, url string) error {
 		sec := math.Max(time.Since(start).Seconds(), 1e-6)
 		r.Seconds = round(sec)
 		r.RPS = round(float64(r.OK) / sec)
-		if usage {
+		if hasInput && input > 0 {
+			r.MeanInput = round(float64(input) / float64(r.OK))
+			r.InputTPS = round(float64(input) / sec)
+			if hasCache {
+				pct := round(100 * float64(cached) / float64(input))
+				r.CachedPct = &pct
+			}
+		}
+		if usage && r.OK > 0 {
 			r.TPS = round(float64(tokens) / sec)
+			r.MeanOutput = round(float64(tokens) / float64(r.OK))
 		}
 		r.First = percentile(first, .5)
 		if usage {
 			r.Step = percentile(steps, .5)
+			r.Step95 = percentile(steps, .95)
 		}
 		r.P50 = percentile(lat, .5)
 		r.P95 = percentile(lat, .95)
